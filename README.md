@@ -23,7 +23,19 @@ BetterAndroid ist ein voll funktionsfähiger Android-Home-Screen mit der denkbar
 - **Bewertungsdialog** alle 75 Sekunden; weniger als 5 Sterne zählen nicht
 - **Premium** für 49,99 €/Woche, leider in keinem Land verfügbar
 - **Zurück-Taste** wird mit sarkastischen Toasts quittiert
-- Vibration bei so gut wie allem
+- Vibration **und Piepton** bei so gut wie allem
+- **Sprachausgabe mit Micky-Maus-Stimme**: Jeder Toast wird zusätzlich vorgelesen
+- **Konfetti** (💩🤡🦆) bei jeder Berührung
+- **System-Update bei jedem Start**: von 0.0.1 auf 0.0.1, mit Rollback zwischendurch
+- **Tutorial mit 12 Schritten** bei jedem Start; Überspringen erst ab Schritt 8
+- Der ganze Bildschirm **schwankt** leicht hin und her
+- **Australien-Modus**: Jedes fünfte Mal steht alles auf dem Kopf
+- App-Namen in der **Komplementärfarbe** zum Hintergrund, jeder dritte in **Spiegelschrift**, Icons in zufälligen Größen
+- „Ja“ muss man **1,5 Sekunden gedrückt halten**
+- **Vollbild-Werbung** vor jedem zweiten App-Start, das ✕ erscheint erst nach 5 Sekunden in einer zufälligen Ecke
+- **Newsletter-Popup** mit „Nein, ich bleibe lieber ahnungslos und allein“
+- Uhr jetzt auch in **Morsecode**
+- Such-Slider sortiert die Buchstaben **nach Häufigkeit im Deutschen** (E N I S R A T …)
 
 ## Notausgang
 

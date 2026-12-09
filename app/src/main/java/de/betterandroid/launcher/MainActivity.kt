@@ -12,6 +12,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Annoy.init(this)
         setContent { BetterLauncher(resumeCount = resumeCount.intValue) }
     }
 

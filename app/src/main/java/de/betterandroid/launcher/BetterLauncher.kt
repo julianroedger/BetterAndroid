@@ -3,7 +3,6 @@
 package de.betterandroid.launcher
 
 import android.content.Context
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -50,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,7 +60,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.text.BasicText
+import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -83,9 +88,9 @@ private val NeonYellow = Color(0xFFFFFF00)
 private val NeonGreen = Color(0xFF00FF00)
 private val Hotpink = Color(0xFFFF00FF)
 
-private enum class Phase { SPLASH, TERMS, COOKIES, HOME }
+private enum class Phase { SPLASH, TERMS, COOKIES, UPDATE, HOME }
 
-private fun toast(context: Context, msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+private fun toast(context: Context, msg: String) = nag(context, msg)
 
 @Composable
 fun BetterLauncher(resumeCount: Int) {
@@ -94,7 +99,8 @@ fun BetterLauncher(resumeCount: Int) {
     var phase by remember { mutableStateOf(Phase.SPLASH) }
 
     MaterialTheme {
-        Box(Modifier.fillMaxSize().background(Hotpink)) {
+        ConfettiLayer {
+            Box(Modifier.fillMaxSize().background(Hotpink))
             when (phase) {
                 Phase.SPLASH -> SplashScreen {
                     phase = if (prefs.getBoolean("terms", false)) Phase.COOKIES else Phase.TERMS
@@ -103,7 +109,8 @@ fun BetterLauncher(resumeCount: Int) {
                     prefs.edit().putBoolean("terms", true).apply()
                     phase = Phase.COOKIES
                 }
-                Phase.COOKIES -> CookieScreen { phase = Phase.HOME }
+                Phase.COOKIES -> CookieScreen { phase = Phase.UPDATE }
+                Phase.UPDATE -> UpdateScreen { phase = Phase.HOME }
                 Phase.HOME -> HomeScreen(resumeCount)
             }
         }
@@ -323,8 +330,14 @@ private fun HomeScreen(resumeCount: Int) {
     var showSort by remember { mutableStateOf(false) }
     var showEmergency by remember { mutableStateOf(false) }
     var logoTaps by remember { mutableIntStateOf(0) }
+    var adApp by remember { mutableStateOf<AppInfo?>(null) }
+    var showTutorial by remember { mutableStateOf(true) }
+    var showNewsletter by remember { mutableStateOf(false) }
+    // Jedes fünfte Mal: Australien-Modus (alles auf dem Kopf).
+    val australia = resumeCount % 5 == 0
+    LaunchedEffect(australia) { if (australia) toast(context, "🇦🇺 Australien-Modus aktiviert. G'day!") }
 
-    fun buzz() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    fun buzz() { haptic.performHapticFeedback(HapticFeedbackType.LongPress); Annoy.beep() }
 
     // Bei jedem Zurückkehren: App-Liste "optimieren".
     LaunchedEffect(resumeCount) {
@@ -350,6 +363,17 @@ private fun HomeScreen(resumeCount: Int) {
         }
     }
 
+    // Newsletter: nach 40 s, dann alle 3 Minuten.
+    LaunchedEffect(Unit) {
+        delay(40_000)
+        while (true) {
+            if (confirmApp == null && captchaApp == null && countdownApp == null && adApp == null && !showTutorial) {
+                showNewsletter = true
+            }
+            delay(180_000)
+        }
+    }
+
     BackHandler { toast(context, backMessages.random()) }
 
     val visible = remember(apps, query) {
@@ -357,16 +381,25 @@ private fun HomeScreen(resumeCount: Int) {
     }
 
     val transition = rememberInfiniteTransition(label = "rainbow")
-    val hue by transition.animateFloat(
+    val hueState = transition.animateFloat(
         initialValue = 0f, targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(12_000, easing = LinearEasing)), label = "hue",
+    )
+    val sway by transition.animateFloat(
+        initialValue = -1.8f, targetValue = 1.8f,
+        animationSpec = infiniteRepeatable(tween(4_300), RepeatMode.Reverse), label = "sway",
     )
     val wobble by transition.animateFloat(
         initialValue = -3f, targetValue = 3f,
         animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "wobble",
     )
 
-    Column(Modifier.fillMaxSize().background(Color.hsv(hue, 0.7f, 1f)).systemBarsPadding()) {
+    Column(
+        Modifier.fillMaxSize()
+            .drawBehind { drawRect(Color.hsv(hueState.value, 0.7f, 1f)) }
+            .systemBarsPadding()
+            .graphicsLayer { rotationZ = sway + if (australia) 180f else 0f },
+    ) {
         // Titelzeile mit verstecktem Notausgang (5x auf ™ tippen).
         Row(
             Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 8.dp, vertical = 4.dp),
@@ -412,6 +445,7 @@ private fun HomeScreen(resumeCount: Int) {
                     items(visible, key = { it.packageName + it.activityName }) { app ->
                         AppTile(
                             app = app,
+                            hue = hueState,
                             modifier = Modifier.animateItem(),
                             onClick = {
                                 buzz()
@@ -445,14 +479,20 @@ private fun HomeScreen(resumeCount: Int) {
     confirmApp?.let { app ->
         val swapped = remember(app) { Random.nextBoolean() }
         val yes: @Composable () -> Unit = {
-            Button(
-                onClick = {
+            HoldButton(
+                text = "Ja (halten)",
+                color = Color.Red,
+                onTooShort = { toast(context, "Länger halten! Mit Gefühl!") },
+                onDone = {
                     confirmApp = null
                     launches++
-                    if (launches % 3 == 0) captchaApp = app else countdownApp = app
+                    when {
+                        launches % 3 == 0 -> captchaApp = app
+                        launches % 2 == 0 -> adApp = app
+                        else -> countdownApp = app
+                    }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
-            ) { Text("Ja") }
+            )
         }
         val no: @Composable () -> Unit = {
             Button(
@@ -471,15 +511,42 @@ private fun HomeScreen(resumeCount: Int) {
 
     captchaApp?.let { app ->
         CaptchaDialog(
-            onSolved = { captchaApp = null; countdownApp = app },
+            onSolved = { captchaApp = null; if (launches % 2 == 0) adApp = app else countdownApp = app },
             onCancel = { captchaApp = null },
+        )
+    }
+
+    adApp?.let { app ->
+        InterstitialAd(onClose = { adApp = null; countdownApp = app })
+    }
+
+    if (showTutorial && !optimizing) Tutorial(onDone = { showTutorial = false })
+
+    if (showNewsletter) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("📬 Newsletter!", fontFamily = Ugly, fontSize = 30.sp) },
+            text = { Text("Verpasse nie wieder eine Neuigkeit über BetterAndroid™! Wir schreiben dir höchstens 14-mal am Tag.") },
+            confirmButton = {
+                Button(
+                    onClick = { showNewsletter = false; toast(context, "Du hast dich erfolgreich für 0 Newsletter angemeldet.") },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00AA00)),
+                ) { Text("JA, ICH WILL INFORMIERT SEIN!") }
+            },
+            dismissButton = {
+                Text(
+                    "Nein, ich bleibe lieber ahnungslos und allein",
+                    fontSize = 8.sp, color = Color.LightGray,
+                    modifier = Modifier.clickable { showNewsletter = false; toast(context, "Schade. Wir sind enttäuscht von dir.") },
+                )
+            },
         )
     }
 
     countdownApp?.let { app ->
         CountdownOverlay(
             app = app,
-            onLaunch = { countdownApp = null; launchApp(context, app) },
+            onLaunch = { countdownApp = null; Annoy.say("Starte ${app.label}. Gute Wahl. Wahrscheinlich."); launchApp(context, app) },
             onCancel = { countdownApp = null; toast(context, "Abgebrochen. War eh keine gute App.") },
         )
     }
@@ -584,7 +651,9 @@ private fun UglyButton(text: String, color: Color, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun AppTile(app: AppInfo, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun AppTile(app: AppInfo, hue: State<Float>, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val h = app.packageName.hashCode()
+    val mirrored = h % 3 == 0
     Column(
         modifier
             .padding(3.dp)
@@ -593,14 +662,16 @@ private fun AppTile(app: AppInfo, modifier: Modifier, onClick: () -> Unit, onLon
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(app.icon, contentDescription = null, modifier = Modifier.size(44.dp))
-        Text(
+        Image(app.icon, contentDescription = null, modifier = Modifier.size((30 + abs(h % 5) * 7).dp))
+        BasicText(
             app.label.spongeCase(),
-            fontSize = (8 + (app.packageName.length % 6)).sp,
-            fontFamily = Ugly,
+            style = TextStyle(fontSize = (8 + (app.packageName.length % 6)).sp, fontFamily = Ugly, fontWeight = FontWeight.Bold),
             maxLines = 1,
-            color = if (app.label.length % 2 == 0) Color.White else Color.Black,
-            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+            // Komplementärfarbe zum Hintergrund: flimmert schön in den Augen.
+            color = { Color.hsv((hue.value + 180f) % 360f, 1f, 1f) },
+            modifier = Modifier
+                .graphicsLayer { if (mirrored) scaleX = -1f }
+                .basicMarquee(iterations = Int.MAX_VALUE),
         )
     }
 }
@@ -615,16 +686,17 @@ private fun WeirdClock() {
     LaunchedEffect(Unit) {
         while (true) { now = LocalTime.now(); delay(1000) }
     }
-    val mode = (now.toSecondOfDay() / 6) % 6
+    val mode = (now.toSecondOfDay() / 6) % 7
     val text = when (mode) {
         0 -> "${now.hour.toString(2)} : ${now.minute.toString(2)}"
         1 -> "${now.hour.toRoman()} : ${now.minute.toRoman()}"
         2 -> "${now.toSecondOfDay()} Sekunden seit Mitternacht"
         3 -> "Tag zu %.3f %% aufgebraucht".format(now.toSecondOfDay() / 864f)
         4 -> "0x%02X : 0x%02X".format(now.hour, now.minute)
-        else -> "Noch ${(86_400 - now.toSecondOfDay()) / 60} Minuten bis morgen"
+        5 -> "Noch ${(86_400 - now.toSecondOfDay()) / 60} Minuten bis morgen"
+        else -> "${now.hour.toMorse()} / ${now.minute.toMorse()}"
     }
-    val label = listOf("binär", "römisch", "wissenschaftlich", "prozentual", "hexadezimal", "pessimistisch")[mode]
+    val label = listOf("binär", "römisch", "wissenschaftlich", "prozentual", "hexadezimal", "pessimistisch", "morse")[mode]
     Column(
         Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.15f)).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -642,7 +714,7 @@ private fun WeirdClock() {
 // Suche per Buchstaben-Slider. Eine Tastatur wäre zu einfach.
 // ---------------------------------------------------------------------------------------------
 
-private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ "
+private const val ALPHABET = FREQUENCY_ALPHABET
 
 @Composable
 private fun LetterSliderSearch(query: String, onQuery: (String) -> Unit) {
