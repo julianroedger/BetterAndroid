@@ -37,7 +37,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -46,7 +45,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -69,9 +67,13 @@ import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -248,7 +250,7 @@ private fun CookieScreen(onDone: () -> Unit) {
                 onClick = { toast(context, "Gute Entscheidung! 🍪"); onDone() },
                 modifier = Modifier.fillMaxWidth().height(90.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = Color.Black),
-            ) { Text("ALLE AKZEPTIEREN", fontSize = 24.sp, fontWeight = FontWeight.Black) }
+            ) { Text("${remember { listOf("ALLE AKZEPTIEREN", "NICHT ALLE ABLEHNEN", "NICHT NICHT ALLE AKZEPTIEREN").random() }}", fontSize = 24.sp, fontWeight = FontWeight.Black) }
             Text(
                 "Einstellungen oder so",
                 fontSize = 9.sp,
@@ -314,7 +316,7 @@ private val ads = listOf(
 @Composable
 private fun HomeScreen(resumeCount: Int) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val prefs = remember { context.getSharedPreferences("better", Context.MODE_PRIVATE) }
 
     var allApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
     var apps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
@@ -322,8 +324,10 @@ private fun HomeScreen(resumeCount: Int) {
     var query by remember { mutableStateOf("") }
     var optimizing by remember { mutableStateOf(true) }
     var launches by remember { mutableIntStateOf(0) }
+    var visitsToday by remember { mutableIntStateOf(0) }
 
     var confirmApp by remember { mutableStateOf<AppInfo?>(null) }
+    var pickApp by remember { mutableStateOf<AppInfo?>(null) }
     var captchaApp by remember { mutableStateOf<AppInfo?>(null) }
     var countdownApp by remember { mutableStateOf<AppInfo?>(null) }
     var menuApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -335,10 +339,16 @@ private fun HomeScreen(resumeCount: Int) {
     var adApp by remember { mutableStateOf<AppInfo?>(null) }
     var showTutorial by remember { mutableStateOf(true) }
     var showNewsletter by remember { mutableStateOf(false) }
-    // Jedes fünfte Mal: Australien-Modus (alles auf dem Kopf).
-    val australia = resumeCount % 5 == 0
-    val roulette = remember(resumeCount) { Random.nextInt(3) == 0 }
+
+    // Bei jeder Rückkehr neu ausgewürfelt:
+    val australia = resumeCount % 5 == 0                                   // alles auf dem Kopf
+    val roulette = remember(resumeCount) { Random.nextInt(3) == 0 }       // Icons vom Nachbarn
     val columns = remember(resumeCount) { Random.nextInt(4, 8) }
+    val scramble = remember(resumeCount) { Random.nextBoolean() }          // Bcuhstbaen vrstauecht
+    val rtl = remember(resumeCount) { Random.nextBoolean() }               // Raster gespiegelt
+    val pattern = remember(resumeCount) { Random.nextInt(3) }              // Streifen/Punkte/Schach
+    var shown by remember(resumeCount) { mutableIntStateOf(12) }           // Seitenweise laden
+
     LaunchedEffect(resumeCount) { if (roulette) { delay(3_000); toast(context, "🎰 Icon-Roulette ist aktiv! Viel Glück.") } }
     val tilt = rememberTilt(onShake = {
         apps = apps.shuffled()
@@ -346,10 +356,12 @@ private fun HomeScreen(resumeCount: Int) {
     })
     LaunchedEffect(australia) { if (australia) toast(context, "🇦🇺 Australien-Modus aktiviert. G'day!") }
 
-    fun buzz() { haptic.performHapticFeedback(HapticFeedbackType.LongPress); Annoy.beep() }
-
-    // Bei jedem Zurückkehren: App-Liste "optimieren".
+    // Bei jedem Zurückkehren: App-Liste "optimieren" und Besuche zählen.
     LaunchedEffect(resumeCount) {
+        val today = LocalDate.now().toString()
+        val n = if (prefs.getString("day", "") == today) prefs.getInt("visits", 0) + 1 else 1
+        prefs.edit().putString("day", today).putInt("visits", n).apply()
+        visitsToday = n
         optimizing = true
         val loaded = withContext(Dispatchers.IO) { loadApps(context) }
         allApps = loaded
@@ -364,21 +376,29 @@ private fun HomeScreen(resumeCount: Int) {
             apps = apps.shuffled()
         }
     }
+    // Alle 9 Sekunden tauschen zwei sichtbare Apps heimlich die Plätze.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(9_000)
+            val range = minOf(shown, apps.size)
+            if (range > 1) {
+                apps = apps.toMutableList().also { java.util.Collections.swap(it, Random.nextInt(range), Random.nextInt(range)) }
+            }
+        }
+    }
+    fun busy() = confirmApp != null || pickApp != null || captchaApp != null || countdownApp != null || adApp != null
     // Alle 75 Sekunden: Bewertung erbitten.
     LaunchedEffect(Unit) {
         while (true) {
             delay(75_000)
-            if (confirmApp == null && captchaApp == null && countdownApp == null) showRate = true
+            if (!busy()) showRate = true
         }
     }
-
     // Newsletter: nach 40 s, dann alle 3 Minuten.
     LaunchedEffect(Unit) {
         delay(40_000)
         while (true) {
-            if (confirmApp == null && captchaApp == null && countdownApp == null && adApp == null && !showTutorial) {
-                showNewsletter = true
-            }
+            if (!busy() && !showTutorial) showNewsletter = true
             delay(180_000)
         }
     }
@@ -388,11 +408,17 @@ private fun HomeScreen(resumeCount: Int) {
     val visible = remember(apps, query) {
         if (query.isEmpty()) apps else apps.filter { it.label.contains(query, ignoreCase = true) }
     }
+    val displayed = if (query.isEmpty()) visible.take(shown) else visible
 
     val transition = rememberInfiniteTransition(label = "rainbow")
     val hueState = transition.animateFloat(
         initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(12_000, easing = LinearEasing)), label = "hue",
+        animationSpec = infiniteRepeatable(tween(8_000, easing = LinearEasing)), label = "hue",
+    )
+    // Langsam wanderndes Muster. Bewusst KEIN Flackern/Blitzen.
+    val drift = transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(5_000, easing = LinearEasing)), label = "drift",
     )
     val sway by transition.animateFloat(
         initialValue = -1.8f, targetValue = 1.8f,
@@ -403,10 +429,19 @@ private fun HomeScreen(resumeCount: Int) {
         animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "wobble",
     )
 
+    fun proceed(app: AppInfo) {
+        launches++
+        when {
+            launches % 3 == 0 -> captchaApp = app
+            launches % 2 == 0 -> adApp = app
+            else -> countdownApp = app
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize()
-            .drawBehind { drawRect(Color.hsv(hueState.value, 0.7f, 1f)) }
+            .drawBehind { drawEyeCancer(hueState.value, drift.value, pattern) }
             .systemBarsPadding()
             .graphicsLayer { rotationZ = sway + if (australia) 180f else 0f },
     ) {
@@ -416,8 +451,8 @@ private fun HomeScreen(resumeCount: Int) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "BetterAndroid – Der Launcher, den niemand verlangt hat – Jetzt mit 30 % mehr Launcher – ",
-                color = NeonGreen, fontFamily = Ugly, fontSize = 18.sp,
+                "BetterAndroid – Der Launcher, den niemand nicht nicht verlangt hat – Jetzt mit 30 % mehr Launcher – ",
+                color = NeonGreen, fontFamily = Ugly, fontSize = 18.sp, style = ChromaStyle,
                 modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE),
             )
             Text(
@@ -429,15 +464,15 @@ private fun HomeScreen(resumeCount: Int) {
             )
         }
 
-        WeirdClock()
+        WeirdClock(visitsToday)
 
         // Werkzeugleiste
         Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            UglyButton("Sortierung: ???", Color.Blue) { buzz(); showSort = true }
-            UglyButton("⭐ PREMIUM ⭐", Color(0xFFFF8800), Modifier.rotate(wobble)) { buzz(); showPremium = true }
+            UglyButton("Sortierung: ???", Color.Blue) { showSort = true }
+            UglyButton("⭐ PREMIUM ⭐", Color(0xFFFF8800), Modifier.rotate(wobble)) { showPremium = true }
         }
 
-        LetterSliderSearch(query = query, onQuery = { query = it; buzz() })
+        LetterSliderSearch(query = query, onQuery = { query = it })
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (optimizing) {
@@ -447,38 +482,55 @@ private fun HomeScreen(resumeCount: Int) {
                     Text("(Das passiert jedes Mal. Zu deinem Schutz.)", fontSize = 10.sp)
                 }
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    reverseLayout = true,
-                    modifier = Modifier.fillMaxSize().padding(4.dp)
-                        .graphicsLayer { translationX = tilt.value * 18.dp.toPx() },
-                ) {
-                    itemsIndexed(visible, key = { _, it -> it.packageName + it.activityName }) { index, app ->
-                        AppTile(
-                            app = app,
-                            icon = if (roulette && visible.size > 1) visible[(index + 1) % visible.size].icon else app.icon,
-                            hue = hueState,
-                            modifier = Modifier.animateItem(),
-                            onClick = {
-                                buzz()
-                                if (Random.nextFloat() < 0.33f) {
-                                    toast(context, dodgeMessages.random())
-                                    apps = apps.toMutableList().apply {
-                                        remove(app); add(Random.nextInt(size + 1), app)
+                CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        reverseLayout = true,
+                        modifier = Modifier.fillMaxSize().padding(4.dp)
+                            .graphicsLayer { translationX = tilt.value * 18.dp.toPx() },
+                    ) {
+                        itemsIndexed(displayed, key = { _, it -> it.packageName + it.activityName }) { index, app ->
+                            AppTile(
+                                app = app,
+                                icon = if (roulette && displayed.size > 1) displayed[(index + 1) % displayed.size].icon else app.icon,
+                                label = if (scramble) app.label.typoglycemia(resumeCount) else app.label,
+                                hue = hueState,
+                                modifier = Modifier.animateItem(),
+                                onClick = {
+                                    when {
+                                        // Die eine Ausnahme: Karten öffnen sofort. Fürs Auto.
+                                        app.packageName == MAPS_PACKAGE -> launchApp(context, app)
+                                        Random.nextFloat() < 0.33f -> {
+                                            toast(context, dodgeMessages.random())
+                                            apps = apps.toMutableList().apply {
+                                                remove(app); add(Random.nextInt(minOf(size, shown) + 1), app)
+                                            }
+                                        }
+                                        else -> confirmApp = app
                                     }
-                                } else {
-                                    confirmApp = app
-                                }
-                            },
-                            onLongClick = { buzz(); menuApp = app },
-                        )
+                                },
+                                onLongClick = { menuApp = app },
+                            )
+                        }
                     }
                 }
-                if (visible.isEmpty()) {
+                if (displayed.isEmpty()) {
                     Text(
                         "Keine Apps gefunden. Vielleicht hast du keine?",
                         Modifier.align(Alignment.Center), fontFamily = Ugly, fontSize = 20.sp,
                     )
+                }
+            }
+        }
+
+        if (!optimizing && query.isEmpty() && shown < visible.size) {
+            Row(Modifier.fillMaxWidth().padding(2.dp), horizontalArrangement = Arrangement.Center) {
+                UglyButton("Mehr Apps laden (${minOf(shown, visible.size)} von ${visible.size} nicht nicht angezeigt)", Color(0xFF660066)) {
+                    if (Random.nextFloat() < 0.2f) {
+                        toast(context, "Laden fehlgeschlagen. Bitte nicht nicht erneut versuchen.")
+                    } else {
+                        shown += Random.nextInt(3, 10)
+                    }
                 }
             }
         }
@@ -488,43 +540,52 @@ private fun HomeScreen(resumeCount: Int) {
     Klammi()
     }
 
-    // ---- Dialoge -------------------------------------------------------------------------
+    // ---- Dialoge (alle im selben Fenster, damit der Notausgang immer greift) ----------------
 
     confirmApp?.let { app ->
-        val swapped = remember(app) { Random.nextBoolean() }
-        val yes: @Composable () -> Unit = {
-            HoldButton(
-                text = "Ja (halten)",
-                color = Color.Red,
-                onTooShort = { toast(context, "Länger halten! Mit Gefühl!") },
-                onDone = {
+        androidx.compose.runtime.key(app.packageName + app.activityName) {
+            TrickDialog(
+                title = listOf("Sicherheitsabfrage", "Sicherheitsabfrage (nicht nicht wichtig)", "Kurze Frage", "Lies genau").random(),
+                phrases = openPhrases(app.label),
+                onDo = {
                     confirmApp = null
-                    launches++
-                    when {
-                        launches % 3 == 0 -> captchaApp = app
-                        launches % 2 == 0 -> adApp = app
-                        else -> countdownApp = app
-                    }
+                    if (allApps.size >= 3 && Random.nextBoolean()) pickApp = app else proceed(app)
                 },
+                onDont = { confirmApp = null; toast(context, "Okay, dann eben nicht. Hast du ja so gesagt.") },
             )
         }
-        val no: @Composable () -> Unit = {
-            Button(
-                onClick = { confirmApp = null; toast(context, "Okay, dann eben nicht.") },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00AA00)),
-            ) { Text("Nein") }
+    }
+
+    pickApp?.let { app ->
+        val options = remember(app) {
+            (allApps.filter { it.packageName != app.packageName }.shuffled().take(2) + app).shuffled()
         }
-        AlertDialog(
-            onDismissRequest = { },
-            title = { Text("Sicherheitsabfrage", fontFamily = Ugly) },
-            text = { Text("Möchtest du „${app.label}“ wirklich nicht nicht öffnen?") },
-            confirmButton = { if (swapped) no() else yes() },
-            dismissButton = { if (swapped) yes() else no() },
-        )
+        val spins = remember(app) { List(3) { Random.nextInt(-40, 40).toFloat() } }
+        UglyDialog("Kurze Rückfrage") {
+            Text("Welche App wolltest du nochmal öffnen? Beschriftungen kosten leider extra.", fontSize = 16.sp)
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                options.forEachIndexed { i, o ->
+                    Image(
+                        o.icon, null, filterQuality = FilterQuality.None,
+                        modifier = Modifier.size(64.dp).rotate(spins[i]).clickable {
+                            pickApp = null
+                            if (o.packageName == app.packageName && o.activityName == app.activityName) {
+                                proceed(app)
+                            } else {
+                                toast(context, "Du hast gewählt. Falsch, aber gewählt. Viel Spaß mit „${o.label}“.")
+                                launchApp(context, o)
+                            }
+                        },
+                    )
+                }
+            }
+        }
     }
 
     captchaApp?.let { app ->
         CaptchaDialog(
+            app = app,
             onSolved = { captchaApp = null; if (launches % 2 == 0) adApp = app else countdownApp = app },
             onCancel = { captchaApp = null },
         )
@@ -537,114 +598,113 @@ private fun HomeScreen(resumeCount: Int) {
     if (showTutorial && !optimizing) Tutorial(onDone = { showTutorial = false })
 
     if (showNewsletter) {
-        AlertDialog(
-            onDismissRequest = { },
-            title = { Text("📬 Newsletter!", fontFamily = Ugly, fontSize = 30.sp) },
-            text = { Text("Verpasse nie wieder eine Neuigkeit über BetterAndroid™! Wir schreiben dir höchstens 14-mal am Tag.") },
-            confirmButton = {
-                Button(
-                    onClick = { showNewsletter = false; toast(context, "Du hast dich erfolgreich für 0 Newsletter angemeldet.") },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00AA00)),
-                ) { Text("JA, ICH WILL INFORMIERT SEIN!") }
-            },
-            dismissButton = {
-                Text(
-                    "Nein, ich bleibe lieber ahnungslos und allein",
-                    fontSize = 8.sp, color = Color.LightGray,
-                    modifier = Modifier.clickable { showNewsletter = false; toast(context, "Schade. Wir sind enttäuscht von dir.") },
-                )
-            },
+        TrickDialog(
+            title = "📬 Newsletter!",
+            phrases = newsletterPhrases,
+            onDo = { showNewsletter = false; toast(context, "Du hast dich erfolgreich für 0 Newsletter angemeldet.") },
+            onDont = { showNewsletter = false; toast(context, "Schade. Wir sind enttäuscht von dir.") },
         )
     }
 
     countdownApp?.let { app ->
         CountdownOverlay(
             app = app,
-            onLaunch = { countdownApp = null; Annoy.say("Starte ${app.label}. Gute Wahl. Wahrscheinlich."); launchApp(context, app) },
+            onLaunch = { countdownApp = null; toast(context, "Starte ${app.label}. Gute Wahl. Wahrscheinlich."); launchApp(context, app) },
             onCancel = { countdownApp = null; toast(context, "Abgebrochen. War eh keine gute App.") },
         )
     }
 
     menuApp?.let { app ->
-        AlertDialog(
-            onDismissRequest = { menuApp = null },
-            title = { Text(app.label.reversed()) },
-            text = { Text("Was möchtest du mit dieser App tun? Bitte wähle weise.") },
-            confirmButton = {
-                TextButton(onClick = { menuApp = null; openAppInfo(context, app) }) { Text("App-Info (langweilig)") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    menuApp = null; toast(context, "${app.label} wurde zu deinen Favoriten hinzugefügt. Es gibt keine Favoriten.")
-                }) { Text("Zu Favoriten") }
-            },
-        )
+        UglyDialog(app.label.reversed()) {
+            Text("Was möchtest du mit dieser App nicht nicht tun? Bitte wähle weise.")
+            Spacer(Modifier.height(12.dp))
+            DialogButton("App-Info (langweilig)", Color.Gray) { menuApp = null; openAppInfo(context, app) }
+            DialogButton("Zu Favoriten", Color(0xFFFF8800)) {
+                menuApp = null; toast(context, "${app.label} wurde zu deinen Favoriten hinzugefügt. Es gibt keine Favoriten.")
+            }
+            DialogButton("doch nichts", Color.Gray, small = true) { menuApp = null }
+        }
     }
 
     if (showSort) {
-        AlertDialog(
-            onDismissRequest = { showSort = false },
-            title = { Text("Sortierung wählen") },
-            text = {
-                Column {
-                    SortMode.entries.forEach { mode ->
-                        Text(
-                            (if (mode == sortMode) "👉 " else "") + mode.title,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                showSort = false
-                                if (mode == SortMode.ALPHABET) {
-                                    showPremium = true
-                                } else {
-                                    sortMode = mode
-                                }
-                            }.padding(10.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = {},
-        )
+        UglyDialog("Sortierung wählen") {
+            SortMode.entries.forEach { mode ->
+                Text(
+                    (if (mode == sortMode) "👉 " else "") + mode.title,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        showSort = false
+                        if (mode == SortMode.ALPHABET) showPremium = true else sortMode = mode
+                    }.padding(10.dp),
+                )
+            }
+            DialogButton("Sortierung nicht ändern", Color.Gray, small = true) { showSort = false }
+        }
     }
 
     if (showRate) RateDialog(onDone = { showRate = false })
 
     if (showPremium) {
-        AlertDialog(
-            onDismissRequest = { showPremium = false },
-            title = { Text("⭐ BetterAndroid PREMIUM ⭐", fontFamily = Ugly) },
-            text = {
-                Text(
-                    "Mit Premium erhältst du:\n" +
-                        "• Alphabetische Sortierung\n" +
-                        "• Icons, die sich nur noch manchmal drehen\n" +
-                        "• Eine Uhr, die die Uhrzeit anzeigt\n\n" +
-                        "Nur 49,99 € pro Woche*\n\n*zzgl. Seele"
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    showPremium = false
-                    toast(context, "Premium ist in deinem Land leider nicht verfügbar. In keinem Land.")
-                }) { Text("JETZT KAUFEN") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPremium = false }) {
-                    Text("Nein, ich mag Leiden", fontSize = 9.sp)
-                }
-            },
-        )
+        UglyDialog("⭐ BetterAndroid PREMIUM ⭐") {
+            Text(
+                "Mit Premium erhältst du:\n" +
+                    "• Alphabetische Sortierung\n" +
+                    "• Icons, die sich nur noch manchmal drehen\n" +
+                    "• Eine Uhr, die die Uhrzeit anzeigt\n" +
+                    "• Fragen ohne Verneinung (nicht nicht garantiert)\n\n" +
+                    "Nur 49,99 € pro Woche*\n\n*zzgl. Seele"
+            )
+            Spacer(Modifier.height(12.dp))
+            DialogButton("JETZT KAUFEN", Color(0xFF00AA00)) {
+                showPremium = false
+                toast(context, "Premium ist in deinem Land leider nicht verfügbar. In keinem Land.")
+            }
+            DialogButton("Nein, ich mag Leiden", Color.Gray, small = true) { showPremium = false }
+        }
     }
 
     if (showEmergency) {
-        AlertDialog(
-            onDismissRequest = { showEmergency = false },
-            title = { Text("🚨 Notausgang gefunden") },
-            text = { Text("Du hast den geheimen Notausgang entdeckt. Hier kannst du einen anderen Launcher auswählen. Wir sind nicht beleidigt. (Doch.)") },
-            confirmButton = {
-                Button(onClick = { showEmergency = false; openHomeSettings(context) }) { Text("Standard-Launcher ändern") }
-            },
-            dismissButton = { TextButton(onClick = { showEmergency = false }) { Text("Ich bleibe") } },
-        )
+        // Der Notausgang bleibt ehrlich: keine Verneinungen, keine Tricks.
+        UglyDialog("🚨 Notausgang gefunden") {
+            Text("Hier kannst du einen anderen Launcher wählen. Wir sind nicht beleidigt. (Doch.)\n\nSchneller geht's überall: drei Finger eine Sekunde lang auf den Bildschirm.")
+            Spacer(Modifier.height(12.dp))
+            DialogButton("Standard-Launcher ändern", Color(0xFFDD0000)) { showEmergency = false; openHomeSettings(context) }
+            DialogButton("Ich bleibe", Color.Gray) { showEmergency = false }
+        }
+    }
+}
+
+/** Regenbogen plus langsam wanderndes Muster in der Komplementärfarbe. Kein Blitzen. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEyeCancer(hue: Float, drift: Float, pattern: Int) {
+    drawRect(Color.hsv(hue, 0.7f, 1f))
+    val c = Color.hsv((hue + 180f) % 360f, 1f, 1f, 0.35f)
+    val s = 48.dp.toPx()
+    when (pattern) {
+        0 -> { // diagonale Streifen
+            var x = -size.height - 2 * s + drift * 2 * s
+            while (x < size.width + 2 * s) {
+                drawLine(c, Offset(x, 0f), Offset(x + size.height, size.height), strokeWidth = s * 0.7f)
+                x += 2 * s
+            }
+        }
+        1 -> { // Punkte
+            var y = -s + drift * s
+            var row = 0
+            while (y < size.height + s) {
+                var x = if (row % 2 == 0) 0f else s / 2
+                while (x < size.width + s) { drawCircle(c, s * 0.3f, Offset(x, y)); x += s }
+                y += s; row++
+            }
+        }
+        else -> { // Schachbrett
+            val shift = drift * 2 * s
+            var y = 0f
+            var row = 0
+            while (y < size.height) {
+                var x = -2 * s + shift + if (row % 2 == 0) 0f else s
+                while (x < size.width) { drawRect(c, Offset(x, y), Size(s, s)); x += 2 * s }
+                y += s; row++
+            }
+        }
     }
 }
 
@@ -665,21 +725,26 @@ private fun UglyButton(text: String, color: Color, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun AppTile(app: AppInfo, icon: ImageBitmap, hue: State<Float>, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun AppTile(app: AppInfo, icon: ImageBitmap, label: String, hue: State<Float>, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
     val h = app.packageName.hashCode()
     val mirrored = h % 3 == 0
     Column(
         modifier
             .padding(3.dp)
             .rotate(app.tilt)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false)
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(icon, contentDescription = null, filterQuality = FilterQuality.None, modifier = Modifier.size((30 + abs(h % 5) * 7).dp))
         BasicText(
-            app.label.spongeCase(),
-            style = TextStyle(fontSize = (8 + (app.packageName.length % 6)).sp, fontFamily = listOf(Ugly, FontFamily.Serif, FontFamily.Monospace, FontFamily.SansSerif)[abs(h) % 4], fontWeight = FontWeight.Bold),
+            label.spongeCase(),
+            style = TextStyle(
+                fontSize = (8 + (app.packageName.length % 6)).sp,
+                fontFamily = listOf(Ugly, FontFamily.Serif, FontFamily.Monospace, FontFamily.SansSerif)[abs(h) % 4],
+                fontWeight = FontWeight.Bold,
+                shadow = Shadow(Color.Black, Offset(3f, 3f), 0f),
+            ),
             maxLines = 1,
             // Komplementärfarbe zum Hintergrund: flimmert schön in den Augen.
             color = { Color.hsv((hue.value + 180f) % 360f, 1f, 1f) },
@@ -691,16 +756,24 @@ private fun AppTile(app: AppInfo, icon: ImageBitmap, hue: State<Float>, modifier
 }
 
 // ---------------------------------------------------------------------------------------------
-// Uhr, die nie das gleiche Format zweimal hintereinander zeigt.
+// Uhr, die nie das gleiche Format zweimal hintereinander zeigt. Jetzt mit Schuldgefühlen.
 // ---------------------------------------------------------------------------------------------
 
+private fun guilt(n: Int): String = when {
+    n < 5 -> "Heute erst $n× hier. Noch ist nicht alles verloren."
+    n < 15 -> "Heute schon $n× hier. Das Buch neben dir weint leise."
+    n < 30 -> "Heute schon $n× hier. Draußen gibt es übrigens Himmel."
+    n < 60 -> "Heute schon $n× hier. Dein Daumen hat Urlaub beantragt."
+    else -> "Heute schon $n× hier. Wir machen uns nicht keine Sorgen."
+}
+
 @Composable
-private fun WeirdClock() {
+private fun WeirdClock(visitsToday: Int) {
     var now by remember { mutableStateOf(LocalTime.now()) }
     LaunchedEffect(Unit) {
         while (true) { now = LocalTime.now(); delay(1000) }
     }
-    val mode = (now.toSecondOfDay() / 6) % 7
+    val mode = (now.toSecondOfDay() / 6) % 9
     val text = when (mode) {
         0 -> "${now.hour.toString(2)} : ${now.minute.toString(2)}"
         1 -> "${now.hour.toRoman()} : ${now.minute.toRoman()}"
@@ -708,19 +781,25 @@ private fun WeirdClock() {
         3 -> "Tag zu %.3f %% aufgebraucht".format(now.toSecondOfDay() / 864f)
         4 -> "0x%02X : 0x%02X".format(now.hour, now.minute)
         5 -> "Noch ${(86_400 - now.toSecondOfDay()) / 60} Minuten bis morgen"
-        else -> "${now.hour.toMorse()} / ${now.minute.toMorse()}"
+        6 -> "${now.hour.toMorse()} / ${now.minute.toMorse()}"
+        7 -> "${System.currentTimeMillis() / 1000} (Unix)"
+        else -> "nicht nicht ${(now.hour + 11) % 24}:${"%02d".format(now.minute)} minus 11 Stunden"
     }
-    val label = listOf("binär", "römisch", "wissenschaftlich", "prozentual", "hexadezimal", "pessimistisch", "morse")[mode]
+    val label = listOf("binär", "römisch", "wissenschaftlich", "prozentual", "hexadezimal", "pessimistisch", "morse", "für Nerds", "rechne selbst")[mode]
     Column(
         Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.15f)).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("Uhrzeit (ungefähr, $label):", fontSize = 10.sp)
-        Text(text, fontSize = 26.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+        Text(
+            text, fontSize = 26.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace,
+            color = Color.Red, style = TextStyle(shadow = Shadow(Color.Cyan, Offset(7f, 0f), 0f)),
+        )
         Text(
             "Heute ist wahrscheinlich ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.GERMAN)} · Akku: ¯\\_(ツ)_/¯ · Wetter: draußen",
             fontSize = 11.sp,
         )
+        if (visitsToday > 0) Text(guilt(visitsToday), fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = Ugly)
     }
 }
 
@@ -765,52 +844,76 @@ private fun LetterSliderSearch(query: String, onQuery: (String) -> Unit) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Captcha mit Slider-Antwort.
+// Captcha mit Slider-Antwort. Jetzt in mehreren Geschmacksrichtungen.
 // ---------------------------------------------------------------------------------------------
 
+private class Captcha(val question: String, val hint: String, val check: (Int) -> Boolean)
+
+private fun newCaptcha(app: AppInfo): Captcha {
+    val a = Random.nextInt(1, 15)
+    val b = Random.nextInt(1, 15)
+    val n = Random.nextInt(3, 38)
+    val len = app.label.length
+    return when (Random.nextInt(if (len in 1..40) 5 else 4)) {
+        0 -> Captcha("Was ist ${a.toRoman()} + $b?", "(Ja, das erste ist römisch. Das ist Sicherheit.)") { it == a + b }
+        1 -> Captcha("Stelle die Zahl ein, die nicht nicht $n ist.", "(Lies genau.)") { it == n }
+        2 -> Captcha("Stelle eine Zahl ein, die nicht $n ist.", "(Irgendeine. Wirklich.)") { it != n }
+        3 -> Captcha("Stelle $n ein.", "(Ohne Trick. Oder?)") { it == n }
+        else -> Captcha("Wie viele Zeichen hat „${app.label}“?", "(Leerzeichen zählen. Natürlich.)") { it == len }
+    }
+}
+
 @Composable
-private fun CaptchaDialog(onSolved: () -> Unit, onCancel: () -> Unit) {
+private fun CaptchaDialog(app: AppInfo, onSolved: () -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
-    var a by remember { mutableIntStateOf(Random.nextInt(1, 15)) }
-    var b by remember { mutableIntStateOf(Random.nextInt(1, 15)) }
+    var captcha by remember { mutableStateOf(newCaptcha(app)) }
     var answer by remember { mutableFloatStateOf(0f) }
-    AlertDialog(
-        onDismissRequest = { },
-        title = { Text("🤖 Bist du ein Roboter?") },
-        text = {
-            Column {
-                Text("Zu deiner Sicherheit: Was ist ${a.toRoman()} + $b?", fontSize = 18.sp)
-                Text("(Ja, das erste ist römisch. Das ist Sicherheit.)", fontSize = 10.sp)
-                Spacer(Modifier.height(12.dp))
-                Text("Deine Antwort: ${answer.toInt()}", fontWeight = FontWeight.Bold)
-                Slider(value = answer, onValueChange = { answer = it }, valueRange = 0f..40f, steps = 39)
+    UglyDialog("🤖 Bist du nicht kein Roboter?") {
+        Text("Zu deiner Sicherheit: ${captcha.question}", fontSize = 18.sp)
+        Text(captcha.hint, fontSize = 10.sp)
+        Spacer(Modifier.height(12.dp))
+        Text("Deine Antwort: ${answer.toInt()}", fontWeight = FontWeight.Bold)
+        Slider(value = answer, onValueChange = { answer = it }, valueRange = 0f..40f, steps = 39)
+        DialogButton("Prüfen", Color(0xFF0000CC)) {
+            if (captcha.check(answer.toInt())) {
+                toast(context, "Mensch erkannt. Glückwunsch zum Menschsein!")
+                onSolved()
+            } else {
+                toast(context, "Roboter erkannt. Neue Aufgabe!")
+                captcha = newCaptcha(app)
             }
-        },
-        confirmButton = {
-            Button(onClick = {
-                if (answer.toInt() == a + b) {
-                    toast(context, "Mensch erkannt. Glückwunsch zum Menschsein!")
-                    onSolved()
-                } else {
-                    toast(context, "Roboter erkannt. Neue Aufgabe!")
-                    a = Random.nextInt(1, 15); b = Random.nextInt(1, 15)
-                }
-            }) { Text("Prüfen") }
-        },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Ich bin ein Roboter") } },
-    )
+        }
+        DialogButton("Ich bin ein Roboter", Color.Gray, small = true, onClick = onCancel)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Countdown vor dem Start, mit sehr großem Abbrechen-Knopf.
+// Countdown vor dem Start, mit sehr großem Knopf, der manchmal nicht abbricht.
 // ---------------------------------------------------------------------------------------------
+
+private val countdowns = listOf(
+    listOf("3", "2", "1", "½", "¼", "⅛", "0,001"),
+    listOf("III", "II", "I", "NULLA"),
+    listOf("10", "9", "8", "3", "2", "1"),
+    listOf("3", "2", "2,5", "1", "0", "-1"),
+)
+
+/** Knopftext und ob er wirklich abbricht. */
+private val abortLabels = listOf(
+    "ABBRECHEN" to true, "NICHT ABBRECHEN" to false, "NICHT NICHT ABBRECHEN" to true,
+    "WEITER WARTEN" to false, "STOPP" to true, "NICHT STOPPEN" to false,
+)
 
 @Composable
 private fun CountdownOverlay(app: AppInfo, onLaunch: () -> Unit, onCancel: () -> Unit) {
-    val steps = remember { listOf("3", "2", "1", "½", "¼", "⅛", "0,001") }
+    val context = LocalContext.current
+    val steps = remember(app) { countdowns.random() }
+    val tick = remember(app) { Random.nextLong(550, 950) }
+    val (abortText, aborts) = remember(app) { abortLabels.random() }
+    val color = remember(app) { listOf(Color.Red, Color(0xFF00AA00), Color.Blue).random() }
     var n by remember(app) { mutableIntStateOf(0) }
     LaunchedEffect(app) {
-        while (n < steps.lastIndex) { delay(750); n++ }
+        while (n < steps.lastIndex) { delay(tick); n++ }
         delay(400)
         onLaunch()
     }
@@ -821,66 +924,66 @@ private fun CountdownOverlay(app: AppInfo, onLaunch: () -> Unit, onCancel: () ->
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Image(app.icon, null, Modifier.size(96.dp).rotate(n * 120f), filterQuality = FilterQuality.None)
             Text("„${app.label}“ startet in", color = Color.White, fontSize = 20.sp)
-            Text(steps[n], color = NeonYellow, fontSize = 110.sp, fontWeight = FontWeight.Black, fontFamily = Ugly)
+            Text(steps[n], color = NeonYellow, fontSize = 100.sp, fontWeight = FontWeight.Black, fontFamily = Ugly, style = ChromaStyle)
             Button(
-                onClick = onCancel,
+                onClick = { if (aborts) onCancel() else toast(context, "Wird nicht abgebrochen. Steht ja drauf.") },
                 modifier = Modifier.width(300.dp).height(140.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
-            ) { Text("ABBRECHEN", fontSize = 34.sp, fontWeight = FontWeight.Black) }
+                colors = ButtonDefaults.buttonColors(containerColor = color),
+            ) { Text(abortText, fontSize = 28.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center) }
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Bewertungsdialog: Nur 5 Sterne sind korrekt.
+// Bewertungsdialog: Nur die "richtige" Sternzahl zählt. Welche das ist, steht in der Frage.
 // ---------------------------------------------------------------------------------------------
 
 @Composable
 private fun RateDialog(onDone: () -> Unit) {
     val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = { },
-        title = { Text("Gefällt dir BetterAndroid™?") },
-        text = {
-            Column {
-                Text("Bitte bewerte uns! Es dauert nur 0,3 Sekunden deines Lebens.")
-                Row(Modifier.padding(top = 12.dp)) {
-                    (1..5).forEach { stars ->
-                        Text(
-                            "⭐", fontSize = 34.sp,
-                            modifier = Modifier.clickable {
-                                if (stars < 5) {
-                                    toast(context, "$stars Sterne? Da hast du dich sicher verdrückt. Nochmal.")
-                                } else {
-                                    toast(context, "Danke! Wir fragen bald wieder. Sehr bald.")
-                                    onDone()
-                                }
-                            },
-                        )
-                    }
-                }
+    val negated = remember { Random.nextBoolean() }
+    val wanted = if (negated) 1 else 5
+    UglyDialog(if (negated) "Wie sehr gefällt dir BetterAndroid™ nicht?" else "Wie sehr gefällt dir BetterAndroid™?") {
+        Text(
+            if (negated) "1 Stern = gefällt mir nicht nicht. 5 Sterne = gefällt mir nicht."
+            else "Bitte bewerte uns! Es dauert nur 0,3 Sekunden deines Lebens."
+        )
+        Row(Modifier.padding(top = 12.dp)) {
+            (1..5).forEach { stars ->
+                Text(
+                    "⭐", fontSize = 34.sp,
+                    modifier = Modifier.clickable {
+                        if (stars != wanted) {
+                            toast(context, "$stars Sterne? Da hast du dich sicher verdrückt. Nochmal.")
+                        } else {
+                            toast(context, "Danke! Wir fragen bald wieder. Sehr bald.")
+                            onDone()
+                        }
+                    },
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDone) { Text("später", fontSize = 8.sp, color = Color.LightGray) }
-        },
-    )
+        }
+        DialogButton("später", Color.Gray, small = true, onClick = onDone)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Werbebanner: Das X weicht dreimal aus, dann darf man schließen. Kommt nach 20 s wieder.
+// Werbebanner: Das X sitzt jedes Mal woanders und weicht dreimal aus. Kommt nach 20 s wieder.
 // ---------------------------------------------------------------------------------------------
 
 @Composable
 private fun AdBanner() {
     var visible by remember { mutableStateOf(true) }
     var attempts by remember { mutableIntStateOf(0) }
+    var corner by remember { mutableStateOf(Alignment.TopEnd) }
     var xOffset by remember { mutableIntStateOf(0) }
     var ad by remember { mutableStateOf(ads.random()) }
     LaunchedEffect(visible) {
         if (!visible) {
             delay(20_000)
-            ad = ads.random(); attempts = 0; xOffset = 0; visible = true
+            ad = ads.random(); attempts = 0; xOffset = Random.nextInt(0, 200)
+            corner = listOf(Alignment.TopEnd, Alignment.TopStart, Alignment.BottomEnd, Alignment.BottomStart, Alignment.CenterEnd).random()
+            visible = true
         }
     }
     if (!visible) return
@@ -889,11 +992,12 @@ private fun AdBanner() {
             ad, color = Color.Blue, fontWeight = FontWeight.Black, fontSize = 18.sp,
             modifier = Modifier.align(Alignment.CenterStart).basicMarquee(iterations = Int.MAX_VALUE, velocity = 120.dp),
         )
+        val start = corner == Alignment.TopStart || corner == Alignment.BottomStart
         Text(
             "✕", fontSize = 12.sp, color = Color.Gray,
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = (-xOffset).dp)
+                .align(corner)
+                .offset(x = (if (start) xOffset else -xOffset).dp)
                 .size(18.dp)
                 .background(Color.White, CircleShape)
                 .clickable {

@@ -1,9 +1,6 @@
 package de.betterandroid.launcher
 
 import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
-import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -61,43 +58,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-/** Ton und Sprachausgabe. Leiser stellen hilft: Medienlautstärke. */
-object Annoy {
-    private var tts: TextToSpeech? = null
-    private var ready = false
-    private var tone: ToneGenerator? = null
-
-    fun init(context: Context) {
-        if (tts == null) {
-            tts = TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale.GERMAN
-                    tts?.setPitch(1.9f)
-                    tts?.setSpeechRate(1.35f)
-                    ready = true
-                }
-            }
-        }
-        if (tone == null) tone = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 60) }.getOrNull()
-    }
-
-    fun say(text: String) {
-        if (ready) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "better")
-    }
-
-    fun beep() {
-        tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 70)
-    }
-}
-
-/** Toast UND vorlesen. Doppelt hält besser. */
+/** Nur ein Toast. Kein Ton, keine Sprache, keine Vibration: Das Handy bleibt stumm. */
 fun nag(context: Context, msg: String) {
     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-    Annoy.say(msg)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -115,11 +81,31 @@ fun ConfettiLayer(content: @Composable BoxScope.() -> Unit) {
     var nextId by remember { mutableLongStateOf(0L) }
     var taps by remember { mutableIntStateOf(0) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // NOTAUSGANG: Drei Finger eine Sekunde lang auf den Bildschirm -> Standard-Launcher wählen.
+    // Funktioniert überall, weil alle Dialoge im selben Fenster liegen und wir hier zuerst lauschen.
+    var fingers by remember { mutableIntStateOf(0) }
+    val threeFingers = fingers >= 3
+    // AUSNAHME: Zwei Finger eine Sekunde lang -> Google Maps, sofort, ohne Trolling. Fürs Auto.
+    val twoFingers = fingers == 2
+    LaunchedEffect(twoFingers) {
+        if (twoFingers) {
+            delay(1000)
+            openMaps(context)
+        }
+    }
+    LaunchedEffect(threeFingers) {
+        if (threeFingers) {
+            delay(1000)
+            nag(context, "🚨 Notausgang. Wir sind nicht beleidigt. (Doch.)")
+            openHomeSettings(context)
+        }
+    }
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
+                    fingers = event.changes.count { it.pressed }
                     event.changes.filter { it.changedToDown() }.forEach { c ->
                         taps++
                         lastTouch = System.currentTimeMillis()
@@ -200,17 +186,29 @@ private val interstitials = listOf(
     "💾 Du hast zu wenig Speicher!\nLösche einfach ein paar Fotos von Menschen, die du nicht magst.",
 )
 
+private val adSpots = listOf(
+    Alignment.TopStart, Alignment.TopCenter, Alignment.TopEnd, Alignment.CenterStart,
+    Alignment.CenterEnd, Alignment.BottomStart, Alignment.BottomCenter, Alignment.BottomEnd,
+)
+
 @Composable
 fun InterstitialAd(onClose: () -> Unit) {
-    var secs by remember { mutableIntStateOf(5) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var secs by remember { mutableIntStateOf(Random.nextInt(5, 10)) }
+    var round by remember { mutableIntStateOf(0) }
     val ad = remember { interstitials.random() }
-    val corner = remember { listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd).random() }
+    val bg = remember { listOf(Color(0xFF0000AA), Color(0xFFAA0000), Color(0xFF006600), Color(0xFF660066)).random() }
+    // [0] = Countdown-Text, [1] = echtes X, Rest = falsche X. Bei jedem Fehlgriff neu gemischt.
+    val spots = remember(round) { adSpots.shuffled() }
+    val decoys = remember(round) { Random.nextInt(1, 4) }
+    val padH = remember(round) { List(6) { Random.nextInt(4, 48) } }
+    val padV = remember(round) { List(6) { Random.nextInt(4, 90) } }
+    val xColor = remember(round) { listOf(Color.LightGray, Color.Gray, Color.White.copy(alpha = 0.5f), bg.copy(alpha = 0.6f).compositeOverWhite()).random() }
     LaunchedEffect(Unit) {
-        Annoy.say(ad.lines().first())
-        while (secs > 0) { delay(1000); secs-- }
+        while (true) { delay(1000); if (secs > 0) secs-- }
     }
     Box(
-        Modifier.fillMaxSize().background(Color(0xFF0000AA)).clickable(indication = null, interactionSource = null) { }
+        Modifier.fillMaxSize().background(bg).clickable(indication = null, interactionSource = null) { }
             .systemBarsPadding().padding(8.dp),
     ) {
         Text(
@@ -219,15 +217,35 @@ fun InterstitialAd(onClose: () -> Unit) {
         )
         Text("ANZEIGE", color = Color.White, fontSize = 10.sp, modifier = Modifier.align(Alignment.TopCenter))
         Text(
-            if (secs > 0) "Werbung schließbar in $secs" else "✕",
-            color = Color.LightGray, fontSize = if (secs > 0) 12.sp else 10.sp,
-            modifier = Modifier.align(corner).padding(6.dp).then(
-                if (secs == 0) Modifier.size(22.dp).clickable { onClose() } else Modifier
-            ),
-            textAlign = TextAlign.Center,
+            if (secs > 0) "Werbung schließbar in $secs" else "Jetzt schließbar. Irgendwo.",
+            color = Color.White, fontSize = 12.sp,
+            modifier = Modifier.align(spots[0]).padding(horizontal = padH[0].dp, vertical = padV[0].dp),
         )
+        if (secs == 0) {
+            // Falsche X: groß, rot, verlockend. Und Teil der Werbung.
+            repeat(decoys) { i ->
+                Text(
+                    "✕", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center,
+                    modifier = Modifier.align(spots[2 + i]).padding(horizontal = padH[2 + i].dp, vertical = padV[2 + i].dp)
+                        .size(48.dp).background(Color.Red, androidx.compose.foundation.shape.CircleShape)
+                        .clickable {
+                            secs += 3; round++
+                            nag(context, "Haha, das X war Teil der Werbung. +3 Sekunden.")
+                        },
+                )
+            }
+            // Das echte X: winzig, blass, irgendwo.
+            Text(
+                "✕", color = xColor, fontSize = 10.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.align(spots[1]).padding(horizontal = padH[1].dp, vertical = padV[1].dp)
+                    .size(22.dp).clickable { onClose() },
+            )
+        }
     }
 }
+
+private fun Color.compositeOverWhite(): Color =
+    Color(red * alpha + (1 - alpha), green * alpha + (1 - alpha), blue * alpha + (1 - alpha))
 
 // ---------------------------------------------------------------------------------------------
 // Tutorial mit 12 Schritten, Überspringen erst ab Schritt 8.
@@ -242,7 +260,7 @@ private val tutorialSteps = listOf(
     "Der Werbebanner unten finanziert unsere Yacht.",
     "Bei jeder Berührung gibt es Konfetti. Gern geschehen.",
     "Du kannst dieses Tutorial jetzt überspringen. Aber willst du das wirklich?",
-    "Tipp: Die Sprachausgabe lässt sich mit der Lautstärke-Taste leiser stellen. Theoretisch.",
+    "Notausgang: Drei Finger eine Sekunde lang auf den Bildschirm. Das hast du nicht von mir.",
     "Wusstest du? Dieser Schritt ist der zehnte.",
     "Fast geschafft! Nur noch zwei Schritte. Oder drei.",
     "Fertig! Wir zeigen dir das Tutorial beim nächsten Start gerne wieder.",
@@ -251,7 +269,6 @@ private val tutorialSteps = listOf(
 @Composable
 fun Tutorial(onDone: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
-    LaunchedEffect(step) { Annoy.say(tutorialSteps[step]) }
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f))
             .clickable(indication = null, interactionSource = null) { },
@@ -270,9 +287,9 @@ fun Tutorial(onDone: () -> Unit) {
             Text(tutorialSteps[step], fontSize = 18.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(20.dp))
             Button(
-                onClick = { Annoy.beep(); if (step < tutorialSteps.lastIndex) step++ else onDone() },
+                onClick = { if (step < tutorialSteps.lastIndex) step++ else onDone() },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00AA00)),
-            ) { Text(if (step < tutorialSteps.lastIndex) "Weiter" else "Endlich fertig") }
+            ) { Text(if (step < tutorialSteps.lastIndex) listOf("Weiter", "Nicht zurück", "Nicht nicht weiter")[step % 3] else "Endlich fertig") }
             if (step >= 7) {
                 Text(
                     "überspringen", fontSize = 9.sp, color = Color.LightGray,

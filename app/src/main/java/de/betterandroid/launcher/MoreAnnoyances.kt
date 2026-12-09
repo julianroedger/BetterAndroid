@@ -97,42 +97,21 @@ fun onTapForAchievements(context: Context, taps: Int) {
 
 @Composable
 fun BoxScope.StillThereCheck(lastTouch: Long) {
+    val context = LocalContext.current
     var show by remember { mutableStateOf(false) }
-    var dodges by remember { mutableIntStateOf(0) }
-    var align by remember { mutableStateOf(Alignment.Center) }
+    var round by remember { mutableIntStateOf(0) }
     LaunchedEffect(lastTouch) {
         delay(30_000)
-        dodges = 0
-        align = Alignment.Center
         show = true
-        Annoy.say("Hallo? Bist du noch da?")
     }
     if (!show) return
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f))
-            .clickable(indication = null, interactionSource = null) { },
-    ) {
-        Column(
-            Modifier.align(align).padding(32.dp).background(Color(0xFFFFFF00)).border(5.dp, Color.Red).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("👀 Bist du noch da?", fontSize = 28.sp, fontWeight = FontWeight.Black)
-            Text("Wir haben dich vermisst. 30 Sekunden lang.", fontSize = 12.sp)
-            Text(
-                "Ja, leider",
-                color = Color.White, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 16.dp).background(Color(0xFF0000FF)).clickable {
-                    Annoy.beep()
-                    if (dodges < 2) {
-                        dodges++
-                        align = listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd)
-                            .filter { it != align }.random()
-                    } else {
-                        show = false
-                    }
-                }.padding(horizontal = 20.dp, vertical = 12.dp),
-            )
-        }
+    androidx.compose.runtime.key(round) {
+        TrickDialog(
+            title = "👀 Hallo?",
+            phrases = stillTherePhrases,
+            onDo = { show = false; nag(context, "Schön. Also, schön für dich.") },
+            onDont = { round++; nag(context, "Du bist also weg. Dann fragen wir eben nochmal.") },
+        )
     }
 }
 
@@ -150,6 +129,11 @@ private val klammiTips = listOf(
     "Kipp mal dein Handy. Na, macht Spaß?",
     "Schüttel dein Handy! Nichts passiert. Außer doch.",
     "Ich verdecke gerade eine App, oder? Sorry. Nicht sorry.",
+    "Du warst heute schon oft hier. Draußen gibt es übrigens Himmel.",
+    "Notausgang? Drei Finger, eine Sekunde. Pssst.",
+    "Im Auto? Zwei Finger, eine Sekunde: Karten. Ich bin ja kein Unmensch.",
+    "Ich lese gerade nicht nicht nichts vor. Also doch. Lautlos.",
+    "Weniger Handy, mehr Leben! Sagt der Launcher. Ironisch, oder?",
 )
 
 @Composable
@@ -162,7 +146,6 @@ fun BoxScope.Klammi() {
         align = listOf(Alignment.BottomStart, Alignment.BottomEnd, Alignment.CenterStart, Alignment.CenterEnd).random()
         val t = klammiTips.random()
         tip = t
-        Annoy.say(t)
         delay(7_000)
         tip = null
         delay(Random.nextLong(20_000, 35_000))

@@ -41,6 +41,26 @@ fun launchApp(context: Context, app: AppInfo) {
     context.startActivity(intent)
 }
 
+const val MAPS_PACKAGE = "com.google.android.apps.maps"
+
+/** Die eine Ausnahme: Navi muss im Winter im Auto sofort gehen. */
+fun openMaps(context: Context) {
+    val intent = context.packageManager.getLaunchIntentForPackage(MAPS_PACKAGE)
+        ?: Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q="))
+    try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+    } catch (_: Exception) {
+        android.widget.Toast.makeText(context, "Keine Karten-App gefunden.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun String.typoglycemia(seed: Int): String {
+    val rnd = kotlin.random.Random(seed xor hashCode())
+    return split(" ").joinToString(" ") { w ->
+        if (w.length <= 3) w else w.first() + w.substring(1, w.length - 1).toList().shuffled(rnd).joinToString("") + w.last()
+    }
+}
+
 fun openAppInfo(context: Context, app: AppInfo) {
     context.startActivity(
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
