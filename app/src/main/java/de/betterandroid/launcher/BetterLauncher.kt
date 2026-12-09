@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +67,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.text.BasicText
 import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -335,6 +337,13 @@ private fun HomeScreen(resumeCount: Int) {
     var showNewsletter by remember { mutableStateOf(false) }
     // Jedes fünfte Mal: Australien-Modus (alles auf dem Kopf).
     val australia = resumeCount % 5 == 0
+    val roulette = remember(resumeCount) { Random.nextInt(3) == 0 }
+    val columns = remember(resumeCount) { Random.nextInt(4, 8) }
+    LaunchedEffect(resumeCount) { if (roulette) { delay(3_000); toast(context, "🎰 Icon-Roulette ist aktiv! Viel Glück.") } }
+    val tilt = rememberTilt(onShake = {
+        apps = apps.shuffled()
+        toast(context, "Schütteln erkannt. Apps wurden neu gemischt. Gern geschehen.")
+    })
     LaunchedEffect(australia) { if (australia) toast(context, "🇦🇺 Australien-Modus aktiviert. G'day!") }
 
     fun buzz() { haptic.performHapticFeedback(HapticFeedbackType.LongPress); Annoy.beep() }
@@ -394,6 +403,7 @@ private fun HomeScreen(resumeCount: Int) {
         animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "wobble",
     )
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize()
             .drawBehind { drawRect(Color.hsv(hueState.value, 0.7f, 1f)) }
@@ -438,13 +448,15 @@ private fun HomeScreen(resumeCount: Int) {
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(5),
+                    columns = GridCells.Fixed(columns),
                     reverseLayout = true,
-                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                    modifier = Modifier.fillMaxSize().padding(4.dp)
+                        .graphicsLayer { translationX = tilt.value * 18.dp.toPx() },
                 ) {
-                    items(visible, key = { it.packageName + it.activityName }) { app ->
+                    itemsIndexed(visible, key = { _, it -> it.packageName + it.activityName }) { index, app ->
                         AppTile(
                             app = app,
+                            icon = if (roulette && visible.size > 1) visible[(index + 1) % visible.size].icon else app.icon,
                             hue = hueState,
                             modifier = Modifier.animateItem(),
                             onClick = {
@@ -472,6 +484,8 @@ private fun HomeScreen(resumeCount: Int) {
         }
 
         AdBanner()
+    }
+    Klammi()
     }
 
     // ---- Dialoge -------------------------------------------------------------------------
@@ -651,7 +665,7 @@ private fun UglyButton(text: String, color: Color, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun AppTile(app: AppInfo, hue: State<Float>, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun AppTile(app: AppInfo, icon: ImageBitmap, hue: State<Float>, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
     val h = app.packageName.hashCode()
     val mirrored = h % 3 == 0
     Column(
@@ -662,10 +676,10 @@ private fun AppTile(app: AppInfo, hue: State<Float>, modifier: Modifier, onClick
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(app.icon, contentDescription = null, modifier = Modifier.size((30 + abs(h % 5) * 7).dp))
+        Image(icon, contentDescription = null, filterQuality = FilterQuality.None, modifier = Modifier.size((30 + abs(h % 5) * 7).dp))
         BasicText(
             app.label.spongeCase(),
-            style = TextStyle(fontSize = (8 + (app.packageName.length % 6)).sp, fontFamily = Ugly, fontWeight = FontWeight.Bold),
+            style = TextStyle(fontSize = (8 + (app.packageName.length % 6)).sp, fontFamily = listOf(Ugly, FontFamily.Serif, FontFamily.Monospace, FontFamily.SansSerif)[abs(h) % 4], fontWeight = FontWeight.Bold),
             maxLines = 1,
             // Komplementärfarbe zum Hintergrund: flimmert schön in den Augen.
             color = { Color.hsv((hue.value + 180f) % 360f, 1f, 1f) },
@@ -704,7 +718,7 @@ private fun WeirdClock() {
         Text("Uhrzeit (ungefähr, $label):", fontSize = 10.sp)
         Text(text, fontSize = 26.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
         Text(
-            "Heute ist wahrscheinlich ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.GERMAN)} · Akku: ¯\\_(ツ)_/¯",
+            "Heute ist wahrscheinlich ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.GERMAN)} · Akku: ¯\\_(ツ)_/¯ · Wetter: draußen",
             fontSize = 11.sp,
         )
     }
@@ -718,6 +732,7 @@ private const val ALPHABET = FREQUENCY_ALPHABET
 
 @Composable
 private fun LetterSliderSearch(query: String, onQuery: (String) -> Unit) {
+    val context = LocalContext.current
     var pos by remember { mutableFloatStateOf(0f) }
     val letter = ALPHABET[pos.toInt().coerceIn(0, ALPHABET.length - 1)]
     Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
@@ -738,7 +753,12 @@ private fun LetterSliderSearch(query: String, onQuery: (String) -> Unit) {
             steps = ALPHABET.length - 2,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            UglyButton("+ Buchstabe", Color(0xFF008800)) { onQuery(query + letter.lowercaseChar()) }
+            UglyButton("+ Buchstabe", Color(0xFF008800)) {
+                val typed = letter.lowercaseChar()
+                val fixed = if (Random.nextFloat() < 0.2f) ALPHABET.random().lowercaseChar() else typed
+                if (fixed != typed) toast(context, "Autokorrektur: „$typed“ → „$fixed“. Bitte, gern geschehen.")
+                onQuery(query + fixed)
+            }
             UglyButton("Alles löschen", Color(0xFF880000)) { onQuery("") }
         }
     }
@@ -787,9 +807,11 @@ private fun CaptchaDialog(onSolved: () -> Unit, onCancel: () -> Unit) {
 
 @Composable
 private fun CountdownOverlay(app: AppInfo, onLaunch: () -> Unit, onCancel: () -> Unit) {
-    var n by remember(app) { mutableIntStateOf(3) }
+    val steps = remember { listOf("3", "2", "1", "½", "¼", "⅛", "0,001") }
+    var n by remember(app) { mutableIntStateOf(0) }
     LaunchedEffect(app) {
-        while (n > 0) { delay(1000); n-- }
+        while (n < steps.lastIndex) { delay(750); n++ }
+        delay(400)
         onLaunch()
     }
     Box(
@@ -797,9 +819,9 @@ private fun CountdownOverlay(app: AppInfo, onLaunch: () -> Unit, onCancel: () ->
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(app.icon, null, Modifier.size(96.dp).rotate(n * 120f))
+            Image(app.icon, null, Modifier.size(96.dp).rotate(n * 120f), filterQuality = FilterQuality.None)
             Text("„${app.label}“ startet in", color = Color.White, fontSize = 20.sp)
-            Text("$n", color = NeonYellow, fontSize = 120.sp, fontWeight = FontWeight.Black, fontFamily = Ugly)
+            Text(steps[n], color = NeonYellow, fontSize = 110.sp, fontWeight = FontWeight.Black, fontFamily = Ugly)
             Button(
                 onClick = onCancel,
                 modifier = Modifier.width(300.dp).height(140.dp),

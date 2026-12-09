@@ -110,14 +110,20 @@ private val confettiEmojis = listOf("💩", "🎉", "🤡", "✨", "🔥", "😵
 
 @Composable
 fun ConfettiLayer(content: @Composable BoxScope.() -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val particles = remember { mutableStateListOf<Particle>() }
     var nextId by remember { mutableLongStateOf(0L) }
+    var taps by remember { mutableIntStateOf(0) }
+    var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     event.changes.filter { it.changedToDown() }.forEach { c ->
+                        taps++
+                        lastTouch = System.currentTimeMillis()
+                        onTapForAchievements(context, taps)
                         repeat(3) {
                             particles += Particle(
                                 nextId++, c.position.x + Random.nextInt(-60, 60),
@@ -145,6 +151,7 @@ fun ConfettiLayer(content: @Composable BoxScope.() -> Unit) {
                 )
             }
         }
+        StillThereCheck(lastTouch)
     }
 }
 

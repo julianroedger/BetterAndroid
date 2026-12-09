@@ -28,7 +28,7 @@ fun loadApps(context: Context): List<AppInfo> {
                 label = it.loadLabel(pm).toString(),
                 packageName = it.activityInfo.packageName,
                 activityName = it.activityInfo.name,
-                icon = it.loadIcon(pm).toBitmap(96, 96).asImageBitmap(),
+                icon = it.loadIcon(pm).toBitmap(14, 14).asImageBitmap(),
             )
         }
 }

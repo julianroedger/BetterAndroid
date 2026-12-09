@@ -35,7 +35,18 @@ BetterAndroid ist ein voll funktionsfähiger Android-Home-Screen mit der denkbar
 - **Vollbild-Werbung** vor jedem zweiten App-Start, das ✕ erscheint erst nach 5 Sekunden in einer zufälligen Ecke
 - **Newsletter-Popup** mit „Nein, ich bleibe lieber ahnungslos und allein“
 - Uhr jetzt auch in **Morsecode**
-- Such-Slider sortiert die Buchstaben **nach Häufigkeit im Deutschen** (E N I S R A T …)
+- Such-Slider sortiert die Buchstaben **nach Häufigkeit im Deutschen** (E N I S R A T …), mit **Autokorrektur**, die in 20 % der Fälle einen zufälligen Buchstaben einsetzt
+- **Pixel-Icons** (14 × 14 Pixel, hochskaliert, ohne Glättung)
+- **Icon-Roulette**: Bei jeder dritten Rückkehr (im Schnitt) zeigt jede App das Icon ihres Nachbarn
+- **Neigungssteuerung**: Das App-Raster rutscht zur Seite, wenn man das Handy kippt
+- **Schütteln** mischt alle Apps neu
+- **Spaltenanzahl** wechselt bei jeder Rückkehr zufällig zwischen 4 und 7
+- Jeder App-Name in einer **anderen Schriftart**
+- **Erfolge** fürs Tippen („Hast du nichts Besseres zu tun?“)
+- **„Bist du noch da?“** nach 30 Sekunden ohne Berührung, der Knopf weicht zweimal aus
+- **Klammi 📎**, der hilflose Assistent, taucht regelmäßig auf, gibt nutzlose Tipps, liest sie vor und verdeckt dabei Apps
+- Countdown zählt jetzt **3, 2, 1, ½, ¼, ⅛, 0,001**
+- Wetteranzeige: „draußen“
 
 ## Notausgang
 
